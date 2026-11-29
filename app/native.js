@@ -2,7 +2,7 @@
    MiPantalla: puente con el teléfono (solo en la app de Google Play / App Store).
    La web no carga este archivo. Agrega lo que una página web no puede hacer:
    - Abre Netflix, Disney+, YouTube, etc. en su app oficial.
-   - Recordatorios con notificación del teléfono ("Recordarme esta noche").
+   - Recordatorios con notificación del teléfono ("Recordarme esta noche") y avisos de estrenos.
    - Compartir con el menú del teléfono (WhatsApp, mensajes…).
    - Vibración suave al guardar en tu lista.
    - Guarda tu lista en el almacenamiento del teléfono, así no se pierde.
@@ -79,6 +79,18 @@
       }] });
     });
   }
+  // Avisos de estrenos: se programan solos para el día que sale cada capítulo (si diste permiso).
+  function askNotify() {
+    if (!LN) return Promise.resolve(false);
+    return LN.requestPermissions().then(function (p) { return p.display === 'granted' }).catch(function () { return false });
+  }
+  function notify(key, title, body, at, extra) {
+    if (!LN) return Promise.resolve();
+    return LN.checkPermissions().then(function (p) {
+      if (p.display !== 'granted') return;
+      return LN.schedule({ notifications: [{ id: notifId(key), title: title, body: body, schedule: { at: at, allowWhileIdle: true }, extra: extra }] });
+    }).catch(function () {});
+  }
   function cancelRemind(k) { return LN ? LN.cancel({ notifications: [{ id: notifId(k) }] }).catch(function () {}) : Promise.resolve() }
   function pendingReminder(k) {
     if (!LN) return Promise.resolve(null);
@@ -119,6 +131,8 @@
     haptic: haptic,
     remind: remind,
     cancelRemind: cancelRemind,
-    pendingReminder: pendingReminder
+    pendingReminder: pendingReminder,
+    askNotify: askNotify,
+    notify: notify
   };
 })();

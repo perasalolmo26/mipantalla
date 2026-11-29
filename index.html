@@ -124,9 +124,34 @@ h2{font-size:18px;margin:20px 0 10px}
 .set textarea{width:100%;min-height:70px;background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px;font:12px monospace}
 [hidden]{display:none!important}
 .set .hint{color:var(--muted);font-size:13px}
+/* avisos, perfiles, sincronizar */
+.gear .n{display:inline-block;min-width:18px;margin-left:4px;padding:0 5px;border-radius:999px;background:var(--accent);color:#fff;font-size:12px;font-weight:700;line-height:18px;text-align:center}
+.badge.new{background:var(--ok);color:#111}
+.alerts{display:flex;flex-direction:column;gap:10px;margin:8px 0 18px}
+.al{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:8px 12px 8px 8px}
+.al.unseen{border-color:var(--accent)}
+.al img,.al .ph{width:48px;min-height:0;height:72px;border-radius:8px;object-fit:cover;flex:none;font-size:9px;padding:4px}
+.al .tx{flex:1;min-width:0}
+.al .tx b{display:block}
+.alertbox{background:linear-gradient(90deg,#14262a,#171920);border:1px solid #24464b;border-radius:var(--radius);padding:12px 14px;margin-bottom:6px}
+.alertbox ul{margin:6px 0 8px;padding-left:20px}
+.profs{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0}
+.prof{display:flex;flex-direction:column;align-items:center;gap:6px;background:var(--panel2);border:2px solid var(--border);color:var(--text);border-radius:14px;padding:14px 18px;min-width:110px}
+.prof .em{font-size:38px;line-height:1}
+.prof.on{border-color:var(--accent)}
+.emojis{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.emojis button{font-size:24px;background:var(--panel2);border:2px solid var(--border);border-radius:10px;padding:4px 8px}
+.emojis button.on{border-color:var(--accent)}
+.synccode{font:700 22px/1.3 ui-monospace,Menlo,monospace;letter-spacing:1px;background:var(--panel2);border-radius:10px;padding:8px 12px;display:inline-block;margin:6px 0}
+.qr{background:#fff;border-radius:10px;padding:10px;display:inline-block;margin:6px 0}
+.qr svg{display:block;width:180px;height:180px}
+.mic{min-width:44px}
+.mic.on{background:var(--accent);border-color:var(--accent)}
+.tv .mic{display:none}
 @media (max-width:600px){
   .mtop .poster,.mtop .ph{width:90px}
   .mtitle{font-size:19px;margin-top:62px}
+  #profBtn .nm{display:none}
   .grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
 }
 </style>
@@ -143,6 +168,9 @@ h2{font-size:18px;margin:20px 0 10px}
     </nav>
     <button class="gear tvonly" id="searchBtn">🔍 Buscar</button>
     <div class="search"><input id="q" type="search" placeholder="Buscar pelis y series…" autocomplete="off"></div>
+    <button class="gear mic" id="micBtn" hidden aria-label="Buscar por voz" title="Buscar por voz">🎤</button>
+    <button class="gear" id="bell" aria-label="Avisos" title="Avisos">🔔<span class="n" id="bellN" hidden></span></button>
+    <button class="gear" id="profBtn" title="Cambiar de persona">🙂</button>
     <button class="gear" id="install" hidden>⬇ Instalar</button>
     <button class="gear" id="openSettings">⚙︎ Ajustes</button>
   </div>
@@ -186,15 +214,31 @@ const COUNTRIES = [['AR','Argentina'],['MX','México'],['ES','España'],['CL','C
 /* ---------- estado guardado en el navegador ---------- */
 function load(k,d){try{const v=localStorage.getItem('mp_'+k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(k,v){try{localStorage.setItem('mp_'+k,JSON.stringify(v))}catch(e){}}
+// Perfiles: cada persona de la casa tiene su lista. El primer perfil usa la lista de siempre ("mp_list").
+const listKey = pid => pid==='p1' ? 'list' : 'list_'+pid;
+const DEFAULT_PROFILE = {id:'p1', name:'Yo', emoji:'🙂', updated:0};
 const S = {
   key: window.MP_DEFAULT_KEY || load('key',''),   // en la app de las tiendas la clave viene incluida y no se cambia
   saKey: load('saKey',''),            // clave opcional de Streaming Availability (RapidAPI) para links directos
   region: load('region', guessRegion()),
   services: load('services', DEFAULT_SERVICES),
-  list: load('list', {}),            // id -> {item, status:'want'|'watching'|'done', season, episode, updated}
+  profiles: load('profiles', null) || [DEFAULT_PROFILE],
+  pid: load('pid','p1'),
+  list: {},                          // id -> {item, status:'want'|'watching'|'done', season, episode, updated}
+  onlyMine: load('onlyMine', false), // "Solo lo que pago": oculta lo que no está en tus plataformas
   view: 'home',
   providers: null,                   // lista de plataformas de la región
 };
+const activeProfiles = () => S.profiles.filter(p=>!p.deleted);
+if(!activeProfiles().length) S.profiles=[DEFAULT_PROFILE];
+if(!activeProfiles().some(p=>p.id===S.pid)) S.pid=activeProfiles()[0].id;
+S.list = load(listKey(S.pid), {});
+const curProfile = () => activeProfiles().find(p=>p.id===S.pid) || activeProfiles()[0];
+// Guardar la lista del perfil actual (y avisar a la sincronización).
+function saveList(){ save(listKey(S.pid), S.list); syncSoon() }
+// Lo que se quita de la lista se anota, para que la sincronización no lo vuelva a traer.
+function markGone(k){ const g=load('gone',{}); (g[S.pid]=g[S.pid]||{})[k]=Date.now(); save('gone',g) }
+function switchProfile(id){ S.pid=id; save('pid',id); S.list=load(listKey(id),{}); alertsCache=null }
 // Link de invitación (#invite=…): trae las claves de quien compartió la app, así el invitado no tiene que cargar nada.
 // Va en el # del link, que el navegador nunca manda a ningún servidor.
 let invited=false;
@@ -255,7 +299,9 @@ function posterHTML(it,size='w342'){
 }
 function cardHTML(it, provs){
   const e = S.list[keyOf(it)];
-  const badge = e ? `<span class="badge ${e.status}">${{want:'En mi lista',watching:'Viendo',done:'Visto'}[e.status]}</span>`:'';
+  const ahead = e && e.status==='watching' ? aheadOf(keyOf(it)) : 0;
+  const badge = ahead ? `<span class="badge new">${ahead===1?'1 cap. nuevo':ahead+' caps. por ver'}</span>`
+    : e ? `<span class="badge ${e.status}">${{want:'En mi lista',watching:'Viendo',done:'Visto'}[e.status]}</span>`:'';
   const pl = provs && provs.length ? `<div class="provs">${provs.slice(0,3).map(provLogo).join('')}</div>`:'';
   const prog = e && e.status==='watching' && e.episode ? `<div class="progress"><i style="width:${Math.min(100,(e.episode/(e.totalEp||10))*100)}%"></i></div>`:'';
   const extra = e && e.status==='watching' && typeOf(it)==='tv' ? ` · T${e.season||1} E${e.episode||1}`:'';
@@ -269,8 +315,11 @@ function grid(items, provMap){
 }
 function notice(){
   const tv=document.body.classList.contains('tv')?'<p class="tvhint">Usá las flechas del control para moverte, OK para abrir y Volver para cerrar.</p>':'';
-  return tv+(demo() ? `<div class="notice"><b>Modo demo.</b> Estás viendo datos de ejemplo. Para ver el catálogo real de tu país, pegá una clave gratuita de TMDB en <a href="#" onclick="openSettings();return false">Ajustes</a>.</div>`:'');
+  return tv+(demo() ? `<div class="notice"><b>Modo demo.</b> Estás viendo datos de ejemplo. Para ver el catálogo real de tu país, pegá una clave gratuita de TMDB en <a href="#" onclick="openSettings();return false">Ajustes</a>.</div>`:'')
+    + (!demo() && localStorage.getItem('mp_services')===null ? `<div class="notice"><b>¿Qué plataformas pagás?</b> Marcalas en <a href="#" onclick="openSettings();return false">Ajustes</a> y te mostramos solo lo que podés ver sin pagar extra.</div>`:'');
 }
+// Botón "Solo lo que pago": oculta lo que no está incluido en tus plataformas (búsqueda, recomendaciones, avisos).
+function mineToggle(){ return `<button class="chip ${S.onlyMine?'on':''}" data-mine="1">${S.onlyMine?'✓ ':''}Solo lo que pago</button>` }
 async function servicesChips(onlyMine=false){
   const ps = await getProviders();
   const mine = ps.filter(p=>S.services.includes(p.provider_id));
@@ -288,11 +337,21 @@ async function render(){
     else if(S.view==='list') viewList(m);
     else if(S.view==='news') await viewNews(m);
     else if(S.view==='search') await viewSearch(m);
+    else if(S.view==='alerts') await viewAlerts(m);
   }catch(e){ m.innerHTML = notice()+`<div class="empty">${esc(e.message)}</div>` }
+  updateHeader();
+}
+function updateHeader(){
+  const p=curProfile(); $('#profBtn').innerHTML = esc(p.emoji)+'<span class="nm"> '+esc(p.name)+'</span>';
+  const n = alertsCache ? alertsCache.filter(a=>!a.seen).length : 0;
+  $('#bellN').hidden = !n; $('#bellN').textContent = n;
 }
 
 async function viewHome(m){
-  const watching = Object.values(S.list).filter(e=>e.status==='watching').sort((a,b)=>b.updated-a.updated).map(e=>e.item);
+  const watchingE = Object.values(S.list).filter(e=>e.status==='watching').sort((a,b)=>b.updated-a.updated);
+  // Para "Seguir viendo" necesitamos saber qué capítulos salieron (se guarda 12 horas).
+  await Promise.all(watchingE.filter(e=>typeOf(e.item)==='tv').slice(0,20).map(e=>tvInfo(e.item.id)));
+  const watching = watchingE.map(e=>e.item);
   const want = Object.values(S.list).filter(e=>e.status==='want').sort((a,b)=>b.updated-a.updated).map(e=>e.item);
   const prov = S.services.join('|');
   const base = {watch_region:S.region, with_watch_providers:prov, with_watch_monetization_types:'flatrate', sort_by:'popularity.desc'};
@@ -306,14 +365,20 @@ async function viewHome(m){
     ...mine.map(p=>Promise.all([disc('tv',{...base,with_watch_providers:String(p.provider_id)},1), disc('movie',{...base,with_watch_providers:String(p.provider_id)},1)]).then(([a,b])=>mix(a,b)))
   ]);
   m.innerHTML = notice()
-    + `<div class="chips" id="mychips">${await servicesChips(true)}</div>`
+    + `<div id="alertBox"></div>`
+    + `<div class="chips" id="mychips">${await servicesChips(true)}${mineToggle()}</div>`
     + (watching.length?rowHTML('Seguir viendo',watching):'')
     + rowHTML('Novedades en tus plataformas', nov.items, 'news')
     + (want.length?rowHTML('En mi lista',want,'list'):'')
+    + `<div id="recs"></div>`
     + rowHTML('Series populares', uniq([...sh1,...sh2]))
     + rowHTML('Películas populares', uniq([...mv1,...mv2]))
     + rowHTML('Las mejor puntuadas', mix(topTv, topMv))
     + mine.map((p,i)=>rowHTML(`Lo más visto en ${esc(p.provider_name)}`, perProv[i], 'p'+p.provider_id)).join('');
+  // Avisos y recomendaciones llegan después, para no demorar el inicio.
+  const pid=S.pid;
+  getAlerts().then(al=>{ const box=$('#alertBox'); if(!box||S.pid!==pid) return; box.innerHTML=alertBoxHTML(al); updateHeader() });
+  recsHTML().then(h=>{ const r=$('#recs'); if(r&&S.pid===pid) r.innerHTML=h });
 }
 // helpers de catálogo
 async function disc(type, params, page){ try{ const r=await tmdb('/discover/'+type,{...params,page}); r.results.forEach(x=>x.media_type=type); return r.results }catch(e){ return [] } }
@@ -393,7 +458,8 @@ async function viewExplore(m, append=false){
 function viewList(m){
   const all = Object.values(S.list).sort((a,b)=>b.updated-a.updated);
   const sec=(t,st)=>{const it=all.filter(e=>e.status===st).map(e=>e.item);return it.length?`<h2>${t} (${it.length})</h2>${grid(it)}`:''};
-  m.innerHTML = notice() + (all.length ? sec('Seguir viendo','watching')+sec('Quiero ver','want')+sec('Ya vistas','done')
+  const p=curProfile();
+  m.innerHTML = notice() + (activeProfiles().length>1?`<p class="sub">Lista de ${esc(p.emoji+' '+p.name)}. Para cambiar de persona tocá ${esc(p.emoji)} arriba.</p>`:'') + (all.length ? sec('Seguir viendo','watching')+sec('Quiero ver','want')+sec('Ya vistas','done')
     : `<div class="empty">Tu lista está vacía. Abrí cualquier título y tocá <b>+ Mi lista</b>.</div>`);
 }
 
@@ -408,7 +474,10 @@ async function viewSearch(m){
   }));
   const onMine = items.filter(it=>(provMap[keyOf(it)]||[]).some(p=>S.services.includes(p.provider_id)));
   const rest = items.filter(it=>!onMine.includes(it));
-  m.innerHTML = notice()+`<h2>En tus plataformas</h2>${grid(onMine,provMap)}`+(rest.length?`<h2>Otros resultados</h2>${grid(rest,provMap)}`:'');
+  const toTV = syncId && !isTV ? `<button class="chip" id="toTV">📺 Mostrar en la tele</button>` : '';
+  m.innerHTML = notice()+`<div class="chips">${mineToggle()}${toTV}</div><h2>En tus plataformas</h2>${grid(onMine,provMap)}`
+    +(rest.length ? (S.onlyMine ? `<p class="sub">Hay ${rest.length} resultado${rest.length>1?'s':''} más que no están en tus plataformas. Destildá «Solo lo que pago» para verlos.</p>` : `<h2>Otros resultados</h2>${grid(rest,provMap)}`) : '');
+  const t=$('#toTV'); if(t) t.onclick=()=>sendToTV(lastQ);
 }
 
 /* ---------- detalle ---------- */
@@ -432,6 +501,8 @@ async function openDetail(k){
   const linkFor = p => searchFor(p);
   const block=(t,arr)=>arr&&arr.length?`<h3>${t}</h3>`+arr.sort((a,b)=>S.services.includes(b.provider_id)-S.services.includes(a.provider_id)).map(p=>`<a class="open ${S.services.includes(p.provider_id)?'mine':''}" data-pid="${p.provider_id}" data-pname="${esc(p.provider_name)}" href="${linkFor(p)}" target="_blank" rel="noopener">${p.logo_path?`<img src="${IMG}w92${p.logo_path}" alt="">`:''}${S.services.includes(p.provider_id)?'▶ Ver en ':''}${esc(p.provider_name)}</a>`).join(''):'';
   const mineHere=(r.flatrate||[]).filter(p=>S.services.includes(p.provider_id));
+  if(type==='tv' && det.id && det.seasons) storeInfo(det.id, infoFromDet(det));
+  const notMine = !demo() && !mineHere.length ? `<p class="sub" style="color:#f3d6dc">No está incluido en tus plataformas${(r.flatrate||[]).length?': está en '+esc(r.flatrate.map(p=>p.provider_name).slice(0,3).join(', '))+' (no la marcaste como tuya)':''}${(r.rent||r.buy)?'. Se puede alquilar o comprar.':'.'}</p>`:'';
   const exactHint = !window.tizen && !S.saKey && mineHere.length ? `<p class="sub">Se abre ${esc(mineHere[0].provider_name)} con el título ya buscado. Para que abra directo la ${type==='tv'?'serie':'peli'}, cargá la clave de links directos en Ajustes.</p>`:'';
   const where = block('Incluido en la suscripción',r.flatrate)+exactHint+block('Alquilar',r.rent)+block('Comprar',r.buy)
     || `<h3>Dónde ver</h3><div class="sub">No figura en ninguna plataforma en ${esc(COUNTRIES.find(c=>c[0]===S.region)?.[1]||S.region)} por ahora.</div>`;
@@ -447,14 +518,16 @@ async function openDetail(k){
       </div>
       <p class="ov">${esc(det.overview||'Sin sinopsis disponible.')}</p>
       ${trailer?`<div class="tr-actions"><button class="btn trailer" data-yt="${esc(trailer)}">▶ Ver tráiler</button>${window.tizen?`<button class="btn" id="ytApp">Abrir en YouTube</button>`:''}</div>`:''}
-      <div class="where">${where}</div>
+      <div class="where">${notMine}${where}</div>
       <div class="actions">
         <button class="btn ${e?.status==='want'?'on':''}" data-s="want">+ Mi lista</button>
         <button class="btn ${e?.status==='watching'?'on':''}" data-s="watching">▶ Estoy viendo</button>
         <button class="btn ${e?.status==='done'?'on':''}" data-s="done">✓ Ya la vi</button>
         ${e?'<button class="btn" data-s="remove">Quitar</button>':''}
         ${type==='tv'?`<span class="ep">Voy por T <input id="se" type="number" min="1" value="${e?.season||1}"> E <input id="epn" type="number" min="1" value="${e?.episode||1}"></span>`:''}
+        ${type==='tv'&&e?.status==='watching'?`<button class="btn" id="bNextEp">✓ Vi este capítulo</button>`:''}
       </div>
+      ${type==='tv'?epInfoHTML(det, e):''}
       ${window.tizen?'':`<div class="tr-actions more"><button class="btn" id="bShareT">↗ Compartir</button>${window.MP_NATIVE?'<button class="btn" id="bRemind">🔔 Recordarme</button>':''}</div><div id="remindBox" class="sub"></div>`}
       ${r.link?`<p class="sub" style="margin-top:16px">Datos de disponibilidad: JustWatch vía TMDB.</p>`:''}
     </div>`;
@@ -480,12 +553,30 @@ async function openDetail(k){
   $('#modal .actions').onclick=ev=>{
     const b=ev.target.closest('[data-s]'); if(!b) return;
     const s=b.dataset.s;
-    if(s==='remove') delete S.list[k];
+    if(s==='remove'){ delete S.list[k]; markGone(k) }
     else S.list[k]={item:slim(det),status:s,season:+($('#se')?.value||1),episode:+($('#epn')?.value||1),totalEp:det.seasons?.find(x=>x.season_number===+($('#se')?.value||1))?.episode_count,updated:Date.now()};
-    save('list',S.list); if(window.MP_NATIVE) MP_NATIVE.haptic(); if(s==='remove'&&window.MP_NATIVE) MP_NATIVE.cancelRemind(k); openDetail(k);
+    saveList(); alertsCache=null; if(window.MP_NATIVE) MP_NATIVE.haptic(); if(s==='remove'&&window.MP_NATIVE) MP_NATIVE.cancelRemind(k); openDetail(k);
   };
-  $('#modal .actions').onchange=()=>{ if(S.list[k]){S.list[k].season=+$('#se').value;S.list[k].episode=+$('#epn').value;S.list[k].status='watching';S.list[k].updated=Date.now();save('list',S.list)} };
+  $('#modal .actions').onchange=()=>{ if(S.list[k]){S.list[k].season=+$('#se').value;S.list[k].episode=+$('#epn').value;S.list[k].status='watching';S.list[k].updated=Date.now();saveList()} };
+  const ne=$('#bNextEp'); if(ne) ne.onclick=()=>{
+    // Pasa al capítulo siguiente; al terminar la temporada sigue con la próxima.
+    const x=S.list[k]; if(!x) return; const ss=(det.seasons||[]).filter(z=>z.season_number>0);
+    const cnt=(ss.find(z=>z.season_number===x.season)||{}).episode_count;
+    if(cnt && x.episode>=cnt && ss.some(z=>z.season_number===x.season+1)){ x.season++; x.episode=1 } else x.episode++;
+    x.totalEp=(ss.find(z=>z.season_number===x.season)||{}).episode_count; x.updated=Date.now(); saveList();
+    if(window.MP_NATIVE) MP_NATIVE.haptic(); toast(`Listo: vas por T${x.season} E${x.episode}`); openDetail(k);
+  };
 }
+// Debajo de la ficha de una serie: último capítulo que salió y el próximo estreno.
+function epInfoHTML(det, e){
+  const l=det.last_episode_to_air, n=det.next_episode_to_air, parts=[];
+  if(l) parts.push(`Último capítulo: T${l.season_number} E${l.episode_number}${l.air_date?' ('+fmtDate(l.air_date)+')':''}`);
+  if(n) parts.push(`<b>Próximo: T${n.season_number} E${n.episode_number}${n.air_date?' el '+fmtDate(n.air_date):''}</b>`);
+  if(e && e.status==='watching' && l){ const a=aheadCount(infoFromDet(det), e.season||1, e.episode||1); if(a) parts.push(`Te ${a===1?'queda 1 capítulo':'quedan '+a+' capítulos'} por ver.`) }
+  if(n && !e) parts.push('Agregala a tu lista y te avisamos cuando salga.');
+  return parts.length?`<p class="sub" style="margin-top:12px">${parts.join(' · ')}</p>`:'';
+}
+function fmtDate(iso){ const d=new Date(iso+'T12:00:00'); return isNaN(d)?iso:d.toLocaleDateString('es',{weekday:'short',day:'numeric',month:'short'}) }
 /* ---------- tráiler (YouTube) ---------- */
 function pickTrailer(v){
   const list=(v&&v.results||[]).filter(x=>x.site==='YouTube'&&x.key);
@@ -556,7 +647,7 @@ async function setupRemind(k, det){
       const b=ev.target.closest('[data-r]'); if(!b) return;
       try{
         await MP_NATIVE.remind(k, slim(det), titleOf(det), opts[+b.dataset.r][1]);
-        if(!S.list[k]){ S.list[k]={item:slim(det),status:'want',season:1,episode:1,updated:Date.now()}; save('list',S.list) }
+        if(!S.list[k]){ S.list[k]={item:slim(det),status:'want',season:1,episode:1,updated:Date.now()}; saveList() }
         MP_NATIVE.haptic(); box.onclick=null; show();
       }catch(e){ box.textContent=e.message||'No se pudo programar el aviso.' }
     };
@@ -619,8 +710,10 @@ async function openSettings(){
       <button class="btn" id="bShare" ${S.key?'':'disabled'}>Compartir link</button>
       <span class="hint" id="shMsg">${S.key?'':'Primero cargá tu clave de TMDB.'}</span>
     </div>
-    <label for="sBackup">Pasar tu lista a otro dispositivo</label>
-    <div class="hint">Copiá este código acá y pegalo en Ajustes en el otro dispositivo (celu, tele o compu).</div>
+    <label>Sincronizar celular y tele</label>
+    <div id="syncBox"></div>
+    <label for="sBackup">Copia de respaldo de tu lista</label>
+    <div class="hint">Si preferís no sincronizar: copiá este código y pegalo en Ajustes en el otro dispositivo.</div>
     <textarea id="sBackup" spellcheck="false"></textarea>
     <div class="actions">
       <button class="btn" id="bCopy">Copiar mi código</button>
@@ -639,6 +732,7 @@ async function openSettings(){
   $('#sRegion').onchange=async e=>{S.region=e.target.value;S.providers=null;cache.clear();await fill()};
   const code=()=>btoa(unescape(encodeURIComponent(JSON.stringify({v:1,region:S.region,services:S.services,list:S.list}))));
   $('#sBackup').value=code();
+  renderSyncBox();
   $('#bShare').onclick=async()=>{
     const url=window.MP_DEFAULT_KEY ? MP_NATIVE.publicUrl : inviteLink($('#shSa')&&$('#shSa').checked);
     if(window.MP_NATIVE){ try{ await MP_NATIVE.share({title:'MiPantalla',text:'Todas tus pelis y series en un solo lugar:',url}); $('#shMsg').textContent='Listo.'; return }catch(e){} }
@@ -651,7 +745,7 @@ async function openSettings(){
     try{const d=JSON.parse(decodeURIComponent(escape(atob($('#sBackup').value.trim()))));
       if(!d||typeof d.list!=='object') throw 0;
       S.list={...S.list,...d.list}; if(d.services?.length) S.services=d.services; if(d.region) S.region=d.region;
-      save('list',S.list);save('services',S.services);save('region',S.region);S.providers=null;cache.clear();
+      saveList();save('services',S.services);save('region',S.region);save('prefsT',Date.now());S.providers=null;cache.clear();
       $('#bMsg').textContent=`Listo: ${Object.keys(d.list).length} títulos cargados.`; $('#sRegion').value=S.region; fill();
     }catch(e){$('#bMsg').textContent='Ese código no es válido. Copialo completo desde el otro dispositivo.'}
   };
@@ -660,22 +754,364 @@ async function openSettings(){
     const k=window.MP_DEFAULT_KEY || $('#sKey').value.trim(); if(k!==S.key){S.key=k;S.providers=null;cache.clear()}
     if(!S.services.length) S.services=[...DEFAULT_SERVICES];
     S.saKey=$('#sSaKey').value.trim(); save('saKey',S.saKey);
-    if(!window.MP_DEFAULT_KEY) save('key',S.key);save('region',S.region);save('services',S.services);ex.only=null;closeDetail();
+    if(!window.MP_DEFAULT_KEY) save('key',S.key);save('region',S.region);save('services',S.services);save('prefsT',Date.now());syncSoon();ex.only=null;alertsCache=null;closeDetail();
   };
+}
+
+/* ---------- seguir viendo: capítulos que salieron y próximos estrenos ---------- */
+const INFO_TTL = 12*36e5;   // datos de cada serie: se guardan 12 horas
+const epOf = e => e ? {s:e.season_number, e:e.episode_number, d:e.air_date||''} : null;
+function infoFromDet(d){ return {t:Date.now(), last:epOf(d.last_episode_to_air), next:epOf(d.next_episode_to_air),
+  seasons:(d.seasons||[]).filter(s=>s.season_number>0).map(s=>[s.season_number, s.episode_count||0])} }
+function storeInfo(id, x){ const all=load('tvinfo',{}); all[id]=x;
+  for(const k in all) if(Date.now()-all[k].t > 7*864e5) delete all[k];
+  save('tvinfo',all) }
+async function tvInfo(id){
+  const h=load('tvinfo',{})[id]; if(h && Date.now()-h.t < INFO_TTL) return h;
+  try{ const d=await tmdb('/tv/'+id); const x=infoFromDet(d); storeInfo(id,x); return x }catch(e){ return h||null }
+}
+// Cuántos capítulos que ya salieron vienen después del que estás viendo.
+function aheadCount(x, s, e){
+  if(!x || !x.last) return 0; let n=0;
+  for(const [sn,cnt] of x.seasons||[]) for(let i=1;i<=cnt;i++){
+    if(sn<s || (sn===s && i<=e)) continue;
+    if(sn>x.last.s || (sn===x.last.s && i>x.last.e)) continue;
+    n++;
+  }
+  return n;
+}
+function aheadOf(k){ const e=S.list[k]; if(!e || typeOf(e.item)!=='tv') return 0; const x=load('tvinfo',{})[e.item.id]; return aheadCount(x, e.season||1, e.episode||1) }
+
+/* ---------- en qué plataformas está cada título (se guarda 1 día) ---------- */
+async function provsOf(type, id){
+  const ck='wp_'+S.region, k=type+'-'+id, all=load(ck,{}), h=all[k];
+  if(h && Date.now()-h.t < 864e5) return h.p;
+  try{
+    const w=await tmdb(`/${type}/${id}/watch/providers`);
+    const p=(((w.results||{})[S.region]||{}).flatrate||[]).map(x=>x.provider_id);
+    const fresh=load(ck,{}); fresh[k]={t:Date.now(),p};
+    for(const j in fresh) if(Date.now()-fresh[j].t > 3*864e5) delete fresh[j];
+    save(ck,fresh); return p;
+  }catch(e){ return h ? h.p : [] }
+}
+const onMyServices = ids => (ids||[]).some(id=>S.services.includes(id));
+
+/* ---------- avisos ---------- */
+let alertsCache = null;
+async function getAlerts(){
+  if(alertsCache) return alertsCache;
+  const out=[], today=isoDaysAgo(0), recent=isoDaysAgo(10), soon=isoDaysAgo(-14);
+  const ents=Object.entries(S.list).sort((a,b)=>b[1].updated-a[1].updated).slice(0,40);
+  const avKey='avail_'+S.pid, avail=load(avKey,{});
+  await Promise.all(ents.map(async ([k,e])=>{
+    const it=e.item, t=titleOf(it);
+    if(typeOf(it)==='tv'){
+      const x=await tvInfo(it.id);
+      if(x && x.last && x.last.d>=recent && x.last.d<=today)
+        out.push({id:`new-${k}-${x.last.s}x${x.last.e}`, k, item:it, when:x.last.d,
+          text:`Salió el capítulo ${x.last.e} de la temporada ${x.last.s}`, title:t});
+      if(x && x.next && x.next.d>today && x.next.d<=soon)
+        out.push({id:`next-${k}-${x.next.s}x${x.next.e}`, k, item:it, when:x.next.d, future:true, ep:x.next,
+          text:(x.next.e===1?`Estrena la temporada ${x.next.s}`:`Capítulo ${x.next.e} de la temporada ${x.next.s}`)+` el ${fmtDate(x.next.d)}`, title:t});
+    }
+    if(e.status==='want'){
+      // Algo que querés ver llegó a una de tus plataformas.
+      const ids=await provsOf(typeOf(it), it.id), mineNow=ids.filter(id=>S.services.includes(id));
+      const before=avail[k];
+      const added=before ? mineNow.filter(id=>!before.includes(id)) : [];
+      if(added.length){ const name=((S.providers||[]).find(p=>p.provider_id===added[0])||{}).provider_name || (KNOWN[added[0]]||{}).name || 'tus plataformas';
+        out.push({id:`avail-${k}-${added.join('.')}`, k, item:it, when:today, text:`Ya está en ${name}`, title:t}) }
+      if(!before || added.length || mineNow.length!==before.length) avail[k]=mineNow;
+    }
+  }));
+  save(avKey, avail);
+  const seen=load('seen_'+S.pid,{});
+  out.forEach(a=>a.seen=!!seen[a.id]);
+  out.sort((a,b)=>(a.seen-b.seen) || (a.future-b.future) || (a.future ? a.when.localeCompare(b.when) : b.when.localeCompare(a.when)));
+  alertsCache=out;
+  notifyNew(out);
+  return out;
+}
+function markAlertsSeen(){
+  if(!alertsCache) return; const seen=load('seen_'+S.pid,{});
+  alertsCache.forEach(a=>{ seen[a.id]=Date.now(); a.seen=true });
+  for(const id in seen) if(Date.now()-seen[id] > 60*864e5) delete seen[id];
+  save('seen_'+S.pid, seen); updateHeader();
+}
+function alertBoxHTML(al){
+  const nw=al.filter(a=>!a.seen); if(!nw.length) return '';
+  return `<div class="alertbox"><b>🔔 Novedades de tu lista</b><ul>${nw.slice(0,3).map(a=>`<li>«${esc(a.title)}»: ${esc(a.text)}</li>`).join('')}</ul>
+    <button class="btn" data-more="alerts">Ver ${nw.length>3?'los '+nw.length+' avisos':'avisos'}</button></div>`;
+}
+async function viewAlerts(m){
+  const al=await getAlerts();
+  al.forEach(a=>shown.set(a.k,a.item));
+  const row=a=>`<div class="al ${a.seen?'':'unseen'}">${posterHTML(a.item,'w92')}<div class="tx"><b>${esc(a.title)}</b><span class="sub">${esc(a.text)}</span></div><button class="btn" data-open="${esc(a.k)}">Ver</button></div>`;
+  const past=al.filter(a=>!a.future), fut=al.filter(a=>a.future);
+  const canWebNotify = !window.MP_NATIVE && !isTV && 'Notification' in window && Notification.permission==='default';
+  const canNative = window.MP_NATIVE && MP_NATIVE.notify;
+  m.innerHTML = notice() + `<h2 style="margin-top:4px">Avisos</h2>
+    <p class="sub">Capítulos nuevos y próximos estrenos de las series de tu lista, y lo que querés ver cuando llega a tus plataformas.</p>
+    ${canWebNotify?`<div class="actions"><button class="btn" id="bWebNotif">🔔 Avisarme también con notificaciones</button><span class="hint">Te avisa cuando abrís MiPantalla en este dispositivo.</span></div>`:''}
+    ${canNative?`<div class="actions"><button class="btn" id="bNatNotif">🔔 Avisarme en el teléfono el día del estreno</button><span class="hint" id="natMsg"></span></div>`:''}
+    ${past.length?`<h2>Ya salió</h2><div class="alerts">${past.map(row).join('')}</div>`:''}
+    ${fut.length?`<h2>Próximos estrenos</h2><div class="alerts">${fut.map(row).join('')}</div>`:''}
+    ${al.length?'':`<div class="empty">Por ahora no hay novedades. Agregá series y pelis a tu lista y acá te avisamos cuando salga algo nuevo.</div>`}`;
+  m.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>{ lastFocus=null; openDetail(b.dataset.open) });
+  const wn=$('#bWebNotif'); if(wn) wn.onclick=async()=>{ try{ await Notification.requestPermission() }catch(e){} render() };
+  const nn=$('#bNatNotif'); if(nn) nn.onclick=async()=>{ const ok=await MP_NATIVE.askNotify(); save('natNotif',ok); $('#natMsg').textContent=ok?'Listo: te avisamos a las 20 h el día que sale cada capítulo.':'Permití las notificaciones de MiPantalla en los ajustes del teléfono.'; if(ok){ save('notified',{}); notifyNew(al) } };
+  setTimeout(markAlertsSeen, 1500);
+}
+// Notificaciones: en la app del teléfono se programan para el día del estreno; en el navegador se muestran al abrir.
+function notifyNew(al){
+  const done=load('notified',{});
+  al.forEach(a=>{
+    if(done[a.id]) return;
+    if(window.MP_NATIVE && MP_NATIVE.notify && load('natNotif',false) && a.future){
+      const at=new Date(a.when+'T20:00:00'); if(at>new Date()){ MP_NATIVE.notify('ep:'+a.id, '🍿 Hoy sale «'+a.title+'»', a.text.replace(/ el .*$/,'')+'. Tocá para ver dónde está.', at, {k:a.k,item:a.item}); done[a.id]=Date.now() }
+    } else if(!window.MP_NATIVE && !a.future && !a.seen && 'Notification' in window && Notification.permission==='granted'){
+      try{ new Notification('MiPantalla: «'+a.title+'»', {body:a.text, icon:'icon-192.png', tag:a.id}) }catch(e){}
+      done[a.id]=Date.now();
+    }
+  });
+  for(const id in done) if(Date.now()-done[id] > 60*864e5) delete done[id];
+  save('notified',done);
+}
+
+/* ---------- recomendaciones "porque viste X" ---------- */
+async function recsHTML(){
+  if(demo() && !Object.keys(S.list).length) return '';
+  const all=Object.values(S.list).sort((a,b)=>b.updated-a.updated);
+  const seeds=[...all.filter(e=>e.status!=='want'), ...all.filter(e=>e.status==='want')].slice(0,3);
+  const used=new Set();
+  const rows=await Promise.all(seeds.map(async e=>{
+    const t=typeOf(e.item); let r=[];
+    try{ r=(await tmdb(`/${t}/${e.item.id}/recommendations`)).results||[] }catch(_){ return '' }
+    r.forEach(x=>{ if(!x.media_type) x.media_type=t });
+    r=r.filter(x=>(x.media_type==='movie'||x.media_type==='tv') && !S.list[keyOf(x)]).slice(0,20);
+    const pv=await Promise.all(r.map(x=>provsOf(x.media_type,x.id)));
+    const mine=r.filter((x,i)=>onMyServices(pv[i]));
+    return {e, items: S.onlyMine ? mine : [...mine, ...r.filter(x=>!mine.includes(x))]};
+  }));
+  return rows.filter(x=>x&&x.items.length).map(({e,items})=>{
+    const fresh=items.filter(x=>!used.has(keyOf(x))).slice(0,15); fresh.forEach(x=>used.add(keyOf(x)));
+    const verb = e.status==='watching'?'estás viendo':e.status==='done'?'viste':'querés ver';
+    return fresh.length ? rowHTML(`Porque ${verb} «${esc(titleOf(e.item))}»`, fresh) : '';
+  }).join('');
+}
+
+/* ---------- perfiles por persona ---------- */
+const EMOJIS=['🙂','😎','👩','👨','👧','👦','👵','👴','🐶','🐱','🦄','⚽','🎮','🌸','🚀'];
+function openProfiles(){
+  $('#ov').classList.add('on');
+  const ps=activeProfiles();
+  $('#modal').innerHTML=`<div style="padding:22px" class="set">
+    <button class="close" style="position:static;float:right" aria-label="Cerrar">✕</button>
+    <h2 style="margin-top:0">¿Quién está mirando?</h2>
+    <div class="hint">Cada persona tiene su lista, sus avisos y sus recomendaciones. Las plataformas son las mismas para toda la casa.</div>
+    <div class="profs" id="pfList">${ps.map(p=>`<button class="prof ${p.id===S.pid?'on':''}" data-pf="${p.id}"><span class="em">${esc(p.emoji)}</span>${esc(p.name)}</button>`).join('')}
+      <button class="prof" id="pfAdd"><span class="em">➕</span>Agregar</button></div>
+    <div id="pfEdit"></div>
+    <div class="actions"><button class="btn" id="pfEditCur">✎ Editar ${esc(curProfile().name)}</button></div>
+  </div>`;
+  $('#modal .close').onclick=closeDetail;
+  $('#pfList').onclick=e=>{ const b=e.target.closest('[data-pf]'); if(!b) return; switchProfile(b.dataset.pf); closeDetail() };
+  $('#pfAdd').onclick=()=>profileForm(null);
+  $('#pfEditCur').onclick=()=>profileForm(curProfile());
+}
+function profileForm(p){
+  let emoji=p?p.emoji:EMOJIS[(activeProfiles().length)%EMOJIS.length];
+  $('#pfEdit').innerHTML=`<label for="pfName">${p?'Nombre':'Nombre de la persona'}</label>
+    <input id="pfName" type="text" maxlength="20" value="${esc(p?p.name:'')}" placeholder="Por ejemplo: Sofi">
+    <label>Dibujito</label><div class="emojis" id="pfEm">${EMOJIS.map(x=>`<button class="${x===emoji?'on':''}" data-em="${x}">${x}</button>`).join('')}</div>
+    <div class="actions"><button class="btn primary" id="pfSave">${p?'Guardar':'Agregar'}</button>
+    ${p&&activeProfiles().length>1?`<button class="btn" id="pfDel">Borrar a ${esc(p.name)}</button>`:''}<span class="hint" id="pfMsg"></span></div>`;
+  $('#pfEm').onclick=e=>{ const b=e.target.closest('[data-em]'); if(!b) return; emoji=b.dataset.em; $('#pfEm').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)) };
+  $('#pfName').focus();
+  $('#pfSave').onclick=()=>{
+    const name=$('#pfName').value.trim(); if(!name){ $('#pfMsg').textContent='Escribí un nombre.'; return }
+    if(p){ p.name=name; p.emoji=emoji; p.updated=Date.now() }
+    else{ const np={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name, emoji, updated:Date.now()}; S.profiles.push(np); switchProfile(np.id) }
+    save('profiles',S.profiles); syncSoon(); closeDetail();
+  };
+  const d=$('#pfDel'); if(d) d.onclick=()=>{
+    if(d.dataset.ok!=='1'){ d.dataset.ok='1'; d.textContent='¿Seguro? Se borra su lista. Tocá de nuevo'; return }
+    p.deleted=true; p.updated=Date.now(); save('profiles',S.profiles); save(listKey(p.id),{});
+    if(S.pid===p.id) switchProfile(activeProfiles()[0].id);
+    syncSoon(); closeDetail();
+  };
+}
+
+/* ---------- sincronizar celular y tele ----------
+   Sin cuentas ni servidores propios: los dispositivos vinculados comparten una "caja" en jsonblob.com
+   (servicio gratuito). El código de vinculación es el número de esa caja. Solo viajan las listas,
+   los perfiles y tus plataformas: nunca las claves ni contraseñas. */
+const SYNC_API='https://jsonblob.com/api/jsonBlob';
+let syncId=load('syncId',''), syncBusy=false, syncTimer=null, syncDirty=false, syncCmd=null;
+function syncSnapshot(remoteCmd){
+  const lists={}; S.profiles.forEach(p=>{ lists[p.id] = p.id===S.pid ? S.list : load(listKey(p.id),{}) });
+  return {app:'MiPantalla', v:2, profiles:S.profiles, lists, gone:load('gone',{}),
+    prefs:{region:S.region, services:S.services, t:load('prefsT',0)}, cmd: syncCmd || remoteCmd || null};
+}
+// Junta lo de la nube con lo de este dispositivo: gana el cambio más reciente de cada título.
+function syncMerge(r){
+  const res={changed:false, behind:false};
+  if(!r || r.app!=='MiPantalla'){ res.behind=true; return res }
+  const by={}; S.profiles.forEach(p=>by[p.id]=p);
+  (r.profiles||[]).forEach(p=>{ const l=by[p.id]; if(!l || (p.updated||0)>(l.updated||0)){ by[p.id]=p; res.changed=true } });
+  const rp={}; (r.profiles||[]).forEach(p=>rp[p.id]=p);
+  S.profiles.forEach(p=>{ if(!rp[p.id] || (p.updated||0)>(rp[p.id].updated||0)) res.behind=true });
+  S.profiles=Object.values(by); save('profiles',S.profiles);
+  const g=load('gone',{}), rg=r.gone||{};
+  for(const pid in rg) for(const k in rg[pid]){ g[pid]=g[pid]||{}; if((rg[pid][k]||0)>(g[pid][k]||0)) g[pid][k]=rg[pid][k] }
+  for(const pid in g) for(const k in g[pid]) if(!rg[pid] || (rg[pid][k]||0)<g[pid][k]) res.behind=true;
+  save('gone',g);
+  S.profiles.forEach(p=>{
+    const local = p.id===S.pid ? S.list : load(listKey(p.id),{}), rem=(r.lists||{})[p.id]||{}, gg=g[p.id]||{}; let ch=false;
+    for(const k in rem) if(!local[k] || (rem[k].updated||0)>(local[k].updated||0)){ if((gg[k]||0) < (rem[k].updated||0)){ local[k]=rem[k]; ch=true } }
+    for(const k in local){ if((gg[k]||0) > (local[k].updated||0)){ delete local[k]; ch=true; continue }
+      if(!rem[k] || (local[k].updated||0)>(rem[k].updated||0)) res.behind=true }
+    if(ch){ save(listKey(p.id),local); res.changed=true }
+  });
+  const lt=load('prefsT',0);
+  if(r.prefs && (r.prefs.t||0)>lt){
+    if(r.prefs.region && r.prefs.region!==S.region){ S.region=r.prefs.region; S.providers=null; cache.clear() }
+    if(r.prefs.services && r.prefs.services.length) S.services=r.prefs.services;
+    save('region',S.region); save('services',S.services); save('prefsT',r.prefs.t); res.changed=true;
+  } else if(lt>((r.prefs&&r.prefs.t)||0)) res.behind=true;
+  if(!activeProfiles().length){ S.profiles.push(DEFAULT_PROFILE) }
+  if(!activeProfiles().some(p=>p.id===S.pid)) switchProfile(activeProfiles()[0].id);
+  return res;
+}
+async function syncReq(method, body){
+  const r=await fetch(SYNC_API+'/'+encodeURIComponent(syncId), {method, cache:'no-store',
+    headers:{'Content-Type':'application/json','Accept':'application/json'}, body: body?JSON.stringify(body):undefined});
+  if(r.status===404) throw new Error('No encontramos ese código. Revisalo o creá uno nuevo.');
+  if(!r.ok) throw new Error('El servicio de sincronización respondió error '+r.status+'.');
+  return method==='GET' ? r.json() : null;
+}
+async function syncNow(force){
+  if(!syncId || syncBusy) return; syncBusy=true;
+  try{
+    const r=await syncReq('GET');
+    const res=syncMerge(r);
+    handleRemoteCmd(r && r.cmd);
+    if(res.behind || syncDirty || force || syncCmd){ syncDirty=false; await syncReq('PUT', syncSnapshot(r && r.cmd)); syncCmd=null }
+    save('syncAt', Date.now());
+    if(res.changed){ alertsCache=null; refreshAfterSync() }
+    const st=$('#syncSt'); if(st) st.textContent='✓ Sincronizado recién.';
+  }catch(e){ const st=$('#syncSt'); if(st) st.textContent=e.message||'No se pudo sincronizar. Probamos de nuevo en un rato.' }
+  finally{ syncBusy=false }
+}
+function syncSoon(){ if(!syncId) return; syncDirty=true; clearTimeout(syncTimer); syncTimer=setTimeout(()=>syncNow(), 1500) }
+async function refreshAfterSync(){
+  if($('#ov').classList.contains('on') || document.body.classList.contains('searching')) return;
+  const k=document.activeElement && document.activeElement.dataset && document.activeElement.dataset.k;
+  await render();
+  if(isTV){ const c=k && document.querySelector(`.card[data-k="${k}"]`); (c||firstFocusable())?.focus() }
+}
+async function syncCreate(){
+  const r=await fetch(SYNC_API, {method:'POST', headers:{'Content-Type':'application/json','Accept':'application/json'}, body:JSON.stringify(syncSnapshot())});
+  if(!r.ok) throw new Error('No se pudo crear el código (error '+r.status+'). Probá de nuevo en un rato.');
+  const loc=r.headers.get('Location')||'';
+  const id=(loc.match(/jsonBlob\/([\w-]+)/i)||[])[1] || r.headers.get('X-jsonblob-id') || r.headers.get('x-jsonblob') || '';
+  if(!id) throw new Error('El servicio no devolvió el código. Probá de nuevo en un rato.');
+  syncId=id; save('syncId',id); save('cmdSeen','');
+}
+async function syncJoin(code){
+  const id=String(code||'').replace(/\s+/g,'').replace(/^.*sync=/,''); if(!/^[\w-]{6,}$/.test(id)) throw new Error('Ese código no parece válido.');
+  const old=syncId; syncId=id;
+  try{ const r=await syncReq('GET'); if(!r || r.app!=='MiPantalla') throw new Error('Ese código no es de MiPantalla.');
+    save('cmdSeen', r.cmd ? r.cmd.id : ''); save('syncId',id); syncMerge(r); syncDirty=true; await syncNow(true) }
+  catch(e){ syncId=old; throw e }
+}
+function syncUnlink(){ syncId=''; save('syncId',''); }
+const fmtCode = id => String(id).replace(/(.{4})(?=.)/g,'$1 ');
+function syncLink(){ const base=window.MP_NATIVE ? MP_NATIVE.publicUrl : location.origin+location.pathname; return base+'#sync='+syncId }
+function qrSVG(text){ try{ const q=qrcode(0,'M'); q.addData(text); q.make(); return q.createSvgTag({cellSize:4, margin:2, scalable:true}) }catch(e){ return '' } }
+function renderSyncBox(){
+  const box=$('#syncBox'); if(!box) return;
+  if(!syncId){
+    box.innerHTML=`<div class="hint">Vinculá la tele, tu celu y la compu: lo que agregás a tu lista en uno aparece en los otros (también los perfiles y tus plataformas).<br>
+      1) En un dispositivo tocá <b>Crear código</b>. 2) En el otro, escribí ese código y tocá <b>Vincular</b>. Lo más fácil: creá el código en la tele y escaneá el QR con el celu.</div>
+      <div class="actions"><button class="btn" id="syCreate">Crear código</button></div>
+      <input id="syCode" type="text" inputmode="numeric" placeholder="Escribí el código del otro dispositivo" autocomplete="off">
+      <div class="actions"><button class="btn" id="syJoin">Vincular</button><span class="hint" id="syncSt"></span></div>
+      <div class="hint">Se guarda en jsonblob.com, un servicio gratuito: tu lista y tus perfiles, nunca claves ni contraseñas. Cualquiera que tenga el código podría ver tu lista, así que no lo publiques.</div>`;
+    $('#syCreate').onclick=async()=>{ $('#syncSt').textContent='Creando…'; try{ await syncCreate(); renderSyncBox() }catch(e){ $('#syncSt').textContent=e.message } };
+    $('#syJoin').onclick=async()=>{ $('#syncSt').textContent='Vinculando…'; try{ await syncJoin($('#syCode').value); renderSyncBox(); toast('¡Vinculado! Tu lista ya está sincronizada.') }catch(e){ $('#syncSt').textContent=e.message } };
+    return;
+  }
+  const at=load('syncAt',0);
+  box.innerHTML=`<div class="hint">✓ Este dispositivo está vinculado. Para sumar otro, escribí este código en sus Ajustes${isTV?' o escaneá el QR con la cámara del celu':''}:</div>
+    <div class="synccode">${esc(fmtCode(syncId))}</div>
+    ${isTV?`<div><div class="qr">${qrSVG(syncLink())}</div></div>`:''}
+    <div class="actions"><button class="btn" id="syNow">Sincronizar ahora</button>${!isTV?`<button class="btn" id="syCopy">Copiar link</button>`:''}<button class="btn" id="syOff">Desvincular</button>
+    <span class="hint" id="syncSt">${at?'Última vez: '+new Date(at).toLocaleString('es',{hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'}):''}</span></div>
+    ${!isTV?`<div class="hint">Desde acá podés buscar en la tele: buscá algo (con 🎤 o escribiendo) y tocá <b>📺 Mostrar en la tele</b>.</div>`:''}`;
+  $('#syNow').onclick=()=>{ $('#syncSt').textContent='Sincronizando…'; syncNow(true) };
+  const cp=$('#syCopy'); if(cp) cp.onclick=async()=>{ try{ await navigator.clipboard.writeText(syncLink()); $('#syncSt').textContent='Link copiado: abrilo en el otro dispositivo.' }catch(e){ $('#syncSt').textContent=syncLink() } };
+  $('#syOff').onclick=()=>{ syncUnlink(); renderSyncBox() };
+}
+// Link #sync=… (el QR de la tele): vincula este dispositivo.
+(function(){ const m=location.hash.match(/sync=([\w-]+)/); if(!m) return;
+  history.replaceState(null,'',location.pathname+location.search);
+  setTimeout(()=>syncJoin(m[1]).then(()=>toast('¡Vinculado con tu otro dispositivo! Tu lista ya está sincronizada.')).catch(e=>toast(e.message)), 500) })();
+// La tele revisa seguido (por si le mandás una búsqueda desde el celu); el resto, cada minuto y al volver a la app.
+let syncLastTry=0;
+setInterval(()=>{ if(!syncId || document.hidden) return; if(!isTV && Date.now()-syncLastTry<60000) return; syncLastTry=Date.now(); syncNow() }, 6000);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) syncNow() });
+if(syncId) setTimeout(()=>syncNow(), 2500);
+
+/* ---------- búsqueda por voz ---------- */
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+function voiceSearch(){
+  if(!SpeechRec){ toast('Este dispositivo no permite buscar por voz.'); return }
+  const r=new SpeechRec(), btn=$('#micBtn');
+  r.lang = 'es-'+(['AR','MX','ES','CL','CO','UY','PE','US','EC','PY','VE','CR','GT','DO'].includes(S.region)?S.region:'AR');
+  r.interimResults=false; r.maxAlternatives=1;
+  r.onresult=e=>{ const q=(e.results[0][0].transcript||'').trim(); if(!q) return; $('#q').value=q; lastQ=q; S.view='search'; render() };
+  r.onerror=e=>toast(e.error==='not-allowed'||e.error==='service-not-allowed' ? 'Permití el micrófono para buscar por voz.' : e.error==='no-speech' ? 'No te escuché. Tocá 🎤 y decí el nombre.' : 'No se pudo usar el micrófono acá.');
+  r.onend=()=>btn.classList.remove('on');
+  try{ r.start(); btn.classList.add('on'); toast('🎤 Decí el nombre de la peli o serie…') }catch(e){ toast('No se pudo usar el micrófono acá.') }
+}
+// Desde el celu vinculado: mostrar una búsqueda en la tele.
+async function sendToTV(q){
+  if(!q){ toast('Primero buscá algo.'); return }
+  syncCmd={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6), q, t:Date.now()};
+  toast('Mandando a la tele…');
+  for(let i=0;i<15&&syncBusy;i++) await new Promise(r=>setTimeout(r,300));
+  await syncNow(true);
+  if(!syncCmd) toast(`📺 Listo: en unos segundos la tele muestra «${q}».`);
+  else { syncCmd=null; toast('No se pudo mandar a la tele. Revisá la conexión y probá de nuevo.') }
+}
+function handleRemoteCmd(c){
+  if(!c || !c.id || !isTV) return;
+  if(load('cmdSeen','')===c.id) return; save('cmdSeen',c.id);
+  if(!c.q) return;
+  if($('#ov').classList.contains('on')){ stopTrailer(); $('#ov').classList.remove('on') }
+  $('#q').value=c.q; lastQ=c.q; S.view='search';
+  render().then(()=>{ toast(`📱 Búsqueda desde el celu: «${c.q}»`); firstFocusable()?.focus() });
 }
 
 /* ---------- eventos ---------- */
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.view=b.dataset.v;$('#q').value='';render()};
 $('#openSettings').onclick=openSettings;
-$('#searchBtn').onclick=()=>{ document.body.classList.add('searching'); $('#q').focus() };
+$('#profBtn').onclick=openProfiles;
+$('#bell').onclick=()=>{ S.view='alerts'; $('#q').value=''; render().then(()=>{ if(isTV) firstFocusable()?.focus() }) };
+$('#micBtn').onclick=voiceSearch;
+$('#searchBtn').onclick=()=>{ document.body.classList.add('searching'); $('#q').focus();
+  if(!load('voiceTip',false)){ save('voiceTip',true); setTimeout(()=>toast(syncId ? 'Tip: para buscar con la voz, tocá 🎤 en MiPantalla del celu y después «📺 Mostrar en la tele».' : 'Tip: para buscar con la voz desde el celu, vinculalo con la tele en Ajustes → Sincronizar celular y tele.'),600) } };
 $('#q').addEventListener('blur',()=>{ if(!$('#q').value) document.body.classList.remove('searching') });
 $('#q').oninput=e=>{clearTimeout(qTimer);qTimer=setTimeout(()=>{lastQ=e.target.value.trim();S.view=lastQ?'search':'home';render()},350)};
 $('#main').onclick=e=>{
   const c=e.target.closest('.card'); if(c){ lastFocus=c.dataset.k; return openDetail(c.dataset.k) }
   const p=e.target.closest('#mychips [data-p]'); if(p){S.view='explore';ex.only=[+p.dataset.p];ex.page=1;render()}
+  const mt=e.target.closest('[data-mine]'); if(mt){ S.onlyMine=!S.onlyMine; save('onlyMine',S.onlyMine); render().then(()=>{ const b=document.querySelector('[data-mine]'); if(b&&isTV) b.focus() }); return }
   const mo=e.target.closest('[data-more]'); if(mo){ const v=mo.dataset.more;
     if(v==='news'){ nw={type:'all',prov:'all',page:1}; S.view='news' }
     else if(v==='list'){ S.view='list' }
+    else if(v==='alerts'){ S.view='alerts' }
     else if(v[0]==='p'){ S.view='explore'; ex.only=[+v.slice(1)]; ex.page=1 }
     render().then(()=>{ if(document.body.classList.contains('tv')) firstFocusable()?.focus() }) }
 };
@@ -683,6 +1119,7 @@ $('#ov').onclick=e=>{if(e.target.id==='ov')closeDetail()};
 /* ---------- control remoto: moverse con las flechas ---------- */
 const isTV = /Tizen|SMART-TV|SmartTV|Web0S|webOS|HbbTV|NetCast|BRAVIA|AFT/i.test(navigator.userAgent) || /[?&]tv\b/.test(location.search) || !!window.tizen || load('tv',false);
 if(isTV) document.body.classList.add('tv');
+if(SpeechRec && !isTV) $('#micBtn').hidden=false;
 try{ window.tizen?.tvinputdevice?.registerKeyBatch?.(['MediaPlayPause','ColorF0Red']) }catch(e){}
 const FOCUSABLE='#ov.on .modal button, #ov.on .modal a, #ov.on .modal input, #ov.on .modal select, #ov.on .modal textarea';
 const FOCUSABLE_PAGE='header button:not([hidden]), header input, main button, main a, main select, main .card';
@@ -731,7 +1168,7 @@ document.addEventListener('keydown',ev=>{
   if(e.key==='Enter' && document.activeElement?.classList.contains('card')){ e.preventDefault(); document.activeElement.click() }
 });
 // Al abrir un título, el foco va al primer botón de "Ver en…".
-new MutationObserver(()=>{ if($('#ov').classList.contains('on')){ const b=$('#sRegion')||$('#modal .trailer')||$('#modal .open')||$('#modal .actions .btn')||$('#modal .close'); if(b && !$('#modal').contains(document.activeElement)) b.focus() } }).observe($('#modal'),{childList:true});
+new MutationObserver(()=>{ if($('#ov').classList.contains('on')){ const b=$('#modal .prof.on')||$('#sRegion')||$('#modal .trailer')||$('#modal .open')||$('#modal .actions .btn')||$('#modal .close'); if(b && !$('#modal').contains(document.activeElement)) b.focus() } }).observe($('#modal'),{childList:true});
 
 /* ---------- datos de ejemplo para el modo demo ---------- */
 const DEMO = (()=>{
@@ -768,6 +1205,7 @@ const DEMO = (()=>{
       if(p.sort_by?.startsWith('vote')) r=[...r].sort((a,b)=>b.vote_average-a.vote_average);
       return {results:r,total_pages:1};
     }
+    if((m=path.match(/^\/(movie|tv)\/(\d+)\/recommendations/))){const i=items.find(x=>x.id===+m[2]);return {results:i?items.filter(x=>x.id!==i.id&&x.media_type===i.media_type&&x.genre_ids.some(g=>i.genre_ids.includes(g))):[]}}
     if(path==='/search/multi'){const q=(p.query||'').toLowerCase();return {results:items.filter(i=>titleOf(i).toLowerCase().includes(q))}}
     if((m=path.match(/^\/(movie|tv)\/(\d+)\/watch\/providers/))){const i=items.find(x=>x.id===+m[2]);return {results:{[S.region]:{link:`https://www.themoviedb.org/${m[1]}/${i.id}/watch?locale=${S.region}`,flatrate:i._p.map(P)}}}}
     if((m=path.match(/^\/(movie|tv)\/(\d+)$/))){const i=items.find(x=>x.id===+m[2]);return {...i,genres:i.genre_ids.map(id=>({id,name:(G[m[1]].find(g=>g[0]===id)||[0,''])[1]})).filter(g=>g.name)}}
@@ -856,6 +1294,10 @@ $('#install').onclick=async()=>{if(!installEv)return;installEv.prompt();await in
 if('serviceWorker' in navigator && location.protocol==='https:' && !window.MP_NATIVE) navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
 
 render();
+</script>
+<script>
+/* QR Code Generator for JavaScript 2.0.4 · Copyright (c) 2009 Kazuhiko Arase · MIT license · se usa para el QR de vincular celu y tele */
+var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],f={},c=function(t,r){o=function(t){for(var r=new Array(t),e=0;e<t;e+=1){r[e]=new Array(t);for(var n=0;n<t;n+=1)r[e][n]=null}return r}(i=4*e+17),l(0,0),l(i-7,0),l(0,i-7),s(),h(),d(t,r),e>=7&&v(t),null==a&&(a=p(e,n,u)),w(a,r)},l=function(t,r){for(var e=-1;e<=7;e+=1)if(!(t+e<=-1||i<=t+e))for(var n=-1;n<=7;n+=1)r+n<=-1||i<=r+n||(o[t+e][r+n]=0<=e&&e<=6&&(0==n||6==n)||0<=n&&n<=6&&(0==e||6==e)||2<=e&&e<=4&&2<=n&&n<=4)},h=function(){for(var t=8;t<i-8;t+=1)null==o[t][6]&&(o[t][6]=t%2==0);for(var r=8;r<i-8;r+=1)null==o[6][r]&&(o[6][r]=r%2==0)},s=function(){for(var t=B.getPatternPosition(e),r=0;r<t.length;r+=1)for(var n=0;n<t.length;n+=1){var i=t[r],a=t[n];if(null==o[i][a])for(var u=-2;u<=2;u+=1)for(var f=-2;f<=2;f+=1)o[i+u][a+f]=-2==u||2==u||-2==f||2==f||0==u&&0==f}},v=function(t){for(var r=B.getBCHTypeNumber(e),n=0;n<18;n+=1){var a=!t&&1==(r>>n&1);o[Math.floor(n/3)][n%3+i-8-3]=a}for(n=0;n<18;n+=1){a=!t&&1==(r>>n&1);o[n%3+i-8-3][Math.floor(n/3)]=a}},d=function(t,r){for(var e=n<<3|r,a=B.getBCHTypeInfo(e),u=0;u<15;u+=1){var f=!t&&1==(a>>u&1);u<6?o[u][8]=f:u<8?o[u+1][8]=f:o[i-15+u][8]=f}for(u=0;u<15;u+=1){f=!t&&1==(a>>u&1);u<8?o[8][i-u-1]=f:u<9?o[8][15-u-1+1]=f:o[8][15-u-1]=f}o[i-8][8]=!t},w=function(t,r){for(var e=-1,n=i-1,a=7,u=0,f=B.getMaskFunction(r),c=i-1;c>0;c-=2)for(6==c&&(c-=1);;){for(var g=0;g<2;g+=1)if(null==o[n][c-g]){var l=!1;u<t.length&&(l=1==(t[u]>>>a&1)),f(n,c-g)&&(l=!l),o[n][c-g]=l,-1==(a-=1)&&(u+=1,a=7)}if((n+=e)<0||i<=n){n-=e,e=-e;break}}},p=function(t,r,e){for(var n=A.getRSBlocks(t,r),o=b(),i=0;i<e.length;i+=1){var a=e[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var u=0;for(i=0;i<n.length;i+=1)u+=n[i].dataCount;if(o.getLengthInBits()>8*u)throw"code length overflow. ("+o.getLengthInBits()+">"+8*u+")";for(o.getLengthInBits()+4<=8*u&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=8*u||(o.put(236,8),o.getLengthInBits()>=8*u));)o.put(17,8);return function(t,r){for(var e=0,n=0,o=0,i=new Array(r.length),a=new Array(r.length),u=0;u<r.length;u+=1){var f=r[u].dataCount,c=r[u].totalCount-f;n=Math.max(n,f),o=Math.max(o,c),i[u]=new Array(f);for(var g=0;g<i[u].length;g+=1)i[u][g]=255&t.getBuffer()[g+e];e+=f;var l=B.getErrorCorrectPolynomial(c),h=k(i[u],l.getLength()-1).mod(l);for(a[u]=new Array(l.getLength()-1),g=0;g<a[u].length;g+=1){var s=g+h.getLength()-a[u].length;a[u][g]=s>=0?h.getAt(s):0}}var v=0;for(g=0;g<r.length;g+=1)v+=r[g].totalCount;var d=new Array(v),w=0;for(g=0;g<n;g+=1)for(u=0;u<r.length;u+=1)g<i[u].length&&(d[w]=i[u][g],w+=1);for(g=0;g<o;g+=1)for(u=0;u<r.length;u+=1)g<a[u].length&&(d[w]=a[u][g],w+=1);return d}(o,n)};f.addData=function(t,r){var e=null;switch(r=r||"Byte"){case"Numeric":e=M(t);break;case"Alphanumeric":e=x(t);break;case"Byte":e=m(t);break;case"Kanji":e=L(t);break;default:throw"mode:"+r}u.push(e),a=null},f.isDark=function(t,r){if(t<0||i<=t||r<0||i<=r)throw t+","+r;return o[t][r]},f.getModuleCount=function(){return i},f.make=function(){if(e<1){for(var t=1;t<40;t++){for(var r=A.getRSBlocks(t,n),o=b(),i=0;i<u.length;i++){var a=u[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var g=0;for(i=0;i<r.length;i++)g+=r[i].dataCount;if(o.getLengthInBits()<=8*g)break}e=t}c(!1,function(){for(var t=0,r=0,e=0;e<8;e+=1){c(!0,e);var n=B.getLostPoint(f);(0==e||t>n)&&(t=n,r=e)}return r}())},f.createTableTag=function(t,r){t=t||2;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+(r=void 0===r?4*t:r)+"px;",e+='">',e+="<tbody>";for(var n=0;n<f.getModuleCount();n+=1){e+="<tr>";for(var o=0;o<f.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+t+"px;",e+=" height: "+t+"px;",e+=" background-color: ",e+=f.isDark(n,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>"},f.createSvgTag=function(t,r,e,n){var o={};"object"==typeof arguments[0]&&(t=(o=arguments[0]).cellSize,r=o.margin,e=o.alt,n=o.title),t=t||2,r=void 0===r?4*t:r,(e="string"==typeof e?{text:e}:e||{}).text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,(n="string"==typeof n?{text:n}:n||{}).text=n.text||null,n.id=n.text?n.id||"qrcode-title":null;var i,a,u,c,g=f.getModuleCount()*t+2*r,l="";for(c="l"+t+",0 0,"+t+" -"+t+",0 0,-"+t+"z ",l+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',l+=o.scalable?"":' width="'+g+'px" height="'+g+'px"',l+=' viewBox="0 0 '+g+" "+g+'" ',l+=' preserveAspectRatio="xMinYMin meet"',l+=n.text||e.text?' role="img" aria-labelledby="'+y([n.id,e.id].join(" ").trim())+'"':"",l+=">",l+=n.text?'<title id="'+y(n.id)+'">'+y(n.text)+"</title>":"",l+=e.text?'<description id="'+y(e.id)+'">'+y(e.text)+"</description>":"",l+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',l+='<path d="',a=0;a<f.getModuleCount();a+=1)for(u=a*t+r,i=0;i<f.getModuleCount();i+=1)f.isDark(a,i)&&(l+="M"+(i*t+r)+","+u+c);return l+='" stroke="transparent" fill="black"/>',l+="</svg>"},f.createDataURL=function(t,r){t=t||2,r=void 0===r?4*t:r;var e=f.getModuleCount()*t+2*r,n=r,o=e-r;return I(e,e,function(r,e){if(n<=r&&r<o&&n<=e&&e<o){var i=Math.floor((r-n)/t),a=Math.floor((e-n)/t);return f.isDark(a,i)?0:1}return 1})},f.createImgTag=function(t,r,e){t=t||2,r=void 0===r?4*t:r;var n=f.getModuleCount()*t+2*r,o="";return o+="<img",o+=' src="',o+=f.createDataURL(t,r),o+='"',o+=' width="',o+=n,o+='"',o+=' height="',o+=n,o+='"',e&&(o+=' alt="',o+=y(e),o+='"'),o+="/>"};var y=function(t){for(var r="",e=0;e<t.length;e+=1){var n=t.charAt(e);switch(n){case"<":r+="&lt;";break;case">":r+="&gt;";break;case"&":r+="&amp;";break;case'"':r+="&quot;";break;default:r+=n}}return r};return f.createASCII=function(t,r){if((t=t||1)<2)return function(t){t=void 0===t?2:t;var r,e,n,o,i,a=1*f.getModuleCount()+2*t,u=t,c=a-t,g={"██":"█","█ ":"▀"," █":"▄","  ":" "},l={"██":"▀","█ ":"▀"," █":" ","  ":" "},h="";for(r=0;r<a;r+=2){for(n=Math.floor((r-u)/1),o=Math.floor((r+1-u)/1),e=0;e<a;e+=1)i="█",u<=e&&e<c&&u<=r&&r<c&&f.isDark(n,Math.floor((e-u)/1))&&(i=" "),u<=e&&e<c&&u<=r+1&&r+1<c&&f.isDark(o,Math.floor((e-u)/1))?i+=" ":i+="█",h+=t<1&&r+1>=c?l[i]:g[i];h+="\n"}return a%2&&t>0?h.substring(0,h.length-a-1)+Array(a+1).join("▀"):h.substring(0,h.length-1)}(r);t-=1,r=void 0===r?2*t:r;var e,n,o,i,a=f.getModuleCount()*t+2*r,u=r,c=a-r,g=Array(t+1).join("██"),l=Array(t+1).join("  "),h="",s="";for(e=0;e<a;e+=1){for(o=Math.floor((e-u)/t),s="",n=0;n<a;n+=1)i=1,u<=n&&n<c&&u<=e&&e<c&&f.isDark(o,Math.floor((n-u)/t))&&(i=0),s+=i?g:l;for(o=0;o<t;o+=1)h+=s+"\n"}return h.substring(0,h.length-1)},f.renderTo2dContext=function(t,r){r=r||2;for(var e=f.getModuleCount(),n=0;n<e;n++)for(var o=0;o<e;o++)t.fillStyle=f.isDark(n,o)?"black":"white",t.fillRect(o*r,n*r,r,r)},f};t.stringToBytes=(t.stringToBytesFuncs={default:function(t){for(var r=[],e=0;e<t.length;e+=1){var n=t.charCodeAt(e);r.push(255&n)}return r}}).default,t.createStringToBytes=function(t,r){var e=function(){for(var e=S(t),n=function(){var t=e.read();if(-1==t)throw"eof";return t},o=0,i={};;){var a=e.read();if(-1==a)break;var u=n(),f=n()<<8|n();i[String.fromCharCode(a<<8|u)]=f,o+=1}if(o!=r)throw o+" != "+r;return i}(),n="?".charCodeAt(0);return function(t){for(var r=[],o=0;o<t.length;o+=1){var i=t.charCodeAt(o);if(i<128)r.push(i);else{var a=e[t.charAt(o)];"number"==typeof a?(255&a)==a?r.push(a):(r.push(a>>>8),r.push(255&a)):r.push(n)}}return r}};var r,e,n,o,i,a=1,u=2,f=4,c=8,g={L:1,M:0,Q:3,H:2},l=0,h=1,s=2,v=3,d=4,w=5,p=6,y=7,B=(r=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],e=1335,n=7973,i=function(t){for(var r=0;0!=t;)r+=1,t>>>=1;return r},(o={}).getBCHTypeInfo=function(t){for(var r=t<<10;i(r)-i(e)>=0;)r^=e<<i(r)-i(e);return 21522^(t<<10|r)},o.getBCHTypeNumber=function(t){for(var r=t<<12;i(r)-i(n)>=0;)r^=n<<i(r)-i(n);return t<<12|r},o.getPatternPosition=function(t){return r[t-1]},o.getMaskFunction=function(t){switch(t){case l:return function(t,r){return(t+r)%2==0};case h:return function(t,r){return t%2==0};case s:return function(t,r){return r%3==0};case v:return function(t,r){return(t+r)%3==0};case d:return function(t,r){return(Math.floor(t/2)+Math.floor(r/3))%2==0};case w:return function(t,r){return t*r%2+t*r%3==0};case p:return function(t,r){return(t*r%2+t*r%3)%2==0};case y:return function(t,r){return(t*r%3+(t+r)%2)%2==0};default:throw"bad maskPattern:"+t}},o.getErrorCorrectPolynomial=function(t){for(var r=k([1],0),e=0;e<t;e+=1)r=r.multiply(k([1,C.gexp(e)],0));return r},o.getLengthInBits=function(t,r){if(1<=r&&r<10)switch(t){case a:return 10;case u:return 9;case f:case c:return 8;default:throw"mode:"+t}else if(r<27)switch(t){case a:return 12;case u:return 11;case f:return 16;case c:return 10;default:throw"mode:"+t}else{if(!(r<41))throw"type:"+r;switch(t){case a:return 14;case u:return 13;case f:return 16;case c:return 12;default:throw"mode:"+t}}},o.getLostPoint=function(t){for(var r=t.getModuleCount(),e=0,n=0;n<r;n+=1)for(var o=0;o<r;o+=1){for(var i=0,a=t.isDark(n,o),u=-1;u<=1;u+=1)if(!(n+u<0||r<=n+u))for(var f=-1;f<=1;f+=1)o+f<0||r<=o+f||0==u&&0==f||a==t.isDark(n+u,o+f)&&(i+=1);i>5&&(e+=3+i-5)}for(n=0;n<r-1;n+=1)for(o=0;o<r-1;o+=1){var c=0;t.isDark(n,o)&&(c+=1),t.isDark(n+1,o)&&(c+=1),t.isDark(n,o+1)&&(c+=1),t.isDark(n+1,o+1)&&(c+=1),0!=c&&4!=c||(e+=3)}for(n=0;n<r;n+=1)for(o=0;o<r-6;o+=1)t.isDark(n,o)&&!t.isDark(n,o+1)&&t.isDark(n,o+2)&&t.isDark(n,o+3)&&t.isDark(n,o+4)&&!t.isDark(n,o+5)&&t.isDark(n,o+6)&&(e+=40);for(o=0;o<r;o+=1)for(n=0;n<r-6;n+=1)t.isDark(n,o)&&!t.isDark(n+1,o)&&t.isDark(n+2,o)&&t.isDark(n+3,o)&&t.isDark(n+4,o)&&!t.isDark(n+5,o)&&t.isDark(n+6,o)&&(e+=40);var g=0;for(o=0;o<r;o+=1)for(n=0;n<r;n+=1)t.isDark(n,o)&&(g+=1);return e+=Math.abs(100*g/r/r-50)/5*10},o),C=function(){for(var t=new Array(256),r=new Array(256),e=0;e<8;e+=1)t[e]=1<<e;for(e=8;e<256;e+=1)t[e]=t[e-4]^t[e-5]^t[e-6]^t[e-8];for(e=0;e<255;e+=1)r[t[e]]=e;var n={glog:function(t){if(t<1)throw"glog("+t+")";return r[t]},gexp:function(r){for(;r<0;)r+=255;for(;r>=256;)r-=255;return t[r]}};return n}();function k(t,r){if(void 0===t.length)throw t.length+"/"+r;var e=function(){for(var e=0;e<t.length&&0==t[e];)e+=1;for(var n=new Array(t.length-e+r),o=0;o<t.length-e;o+=1)n[o]=t[o+e];return n}(),n={getAt:function(t){return e[t]},getLength:function(){return e.length},multiply:function(t){for(var r=new Array(n.getLength()+t.getLength()-1),e=0;e<n.getLength();e+=1)for(var o=0;o<t.getLength();o+=1)r[e+o]^=C.gexp(C.glog(n.getAt(e))+C.glog(t.getAt(o)));return k(r,0)},mod:function(t){if(n.getLength()-t.getLength()<0)return n;for(var r=C.glog(n.getAt(0))-C.glog(t.getAt(0)),e=new Array(n.getLength()),o=0;o<n.getLength();o+=1)e[o]=n.getAt(o);for(o=0;o<t.getLength();o+=1)e[o]^=C.gexp(C.glog(t.getAt(o))+r);return k(e,0).mod(t)}};return n}var A=function(){var t=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],r=function(t,r){var e={};return e.totalCount=t,e.dataCount=r,e},e={};return e.getRSBlocks=function(e,n){var o=function(r,e){switch(e){case g.L:return t[4*(r-1)+0];case g.M:return t[4*(r-1)+1];case g.Q:return t[4*(r-1)+2];case g.H:return t[4*(r-1)+3];default:return}}(e,n);if(void 0===o)throw"bad rs block @ typeNumber:"+e+"/errorCorrectionLevel:"+n;for(var i=o.length/3,a=[],u=0;u<i;u+=1)for(var f=o[3*u+0],c=o[3*u+1],l=o[3*u+2],h=0;h<f;h+=1)a.push(r(c,l));return a},e}(),b=function(){var t=[],r=0,e={getBuffer:function(){return t},getAt:function(r){var e=Math.floor(r/8);return 1==(t[e]>>>7-r%8&1)},put:function(t,r){for(var n=0;n<r;n+=1)e.putBit(1==(t>>>r-n-1&1))},getLengthInBits:function(){return r},putBit:function(e){var n=Math.floor(r/8);t.length<=n&&t.push(0),e&&(t[n]|=128>>>r%8),r+=1}};return e},M=function(t){var r=a,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+2<r.length;)t.put(o(r.substring(n,n+3)),10),n+=3;n<r.length&&(r.length-n==1?t.put(o(r.substring(n,n+1)),4):r.length-n==2&&t.put(o(r.substring(n,n+2)),7))}},o=function(t){for(var r=0,e=0;e<t.length;e+=1)r=10*r+i(t.charAt(e));return r},i=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);throw"illegal char :"+t};return n},x=function(t){var r=u,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+1<r.length;)t.put(45*o(r.charAt(n))+o(r.charAt(n+1)),11),n+=2;n<r.length&&t.put(o(r.charAt(n)),6)}},o=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);if("A"<=t&&t<="Z")return t.charCodeAt(0)-"A".charCodeAt(0)+10;switch(t){case" ":return 36;case"$":return 37;case"%":return 38;case"*":return 39;case"+":return 40;case"-":return 41;case".":return 42;case"/":return 43;case":":return 44;default:throw"illegal char :"+t}};return n},m=function(r){var e=f,n=t.stringToBytes(r),o={getMode:function(){return e},getLength:function(t){return n.length},write:function(t){for(var r=0;r<n.length;r+=1)t.put(n[r],8)}};return o},L=function(r){var e=c,n=t.stringToBytesFuncs.SJIS;if(!n)throw"sjis not supported.";!function(){var t=n("友");if(2!=t.length||38726!=(t[0]<<8|t[1]))throw"sjis not supported."}();var o=n(r),i={getMode:function(){return e},getLength:function(t){return~~(o.length/2)},write:function(t){for(var r=o,e=0;e+1<r.length;){var n=(255&r[e])<<8|255&r[e+1];if(33088<=n&&n<=40956)n-=33088;else{if(!(57408<=n&&n<=60351))throw"illegal char at "+(e+1)+"/"+n;n-=49472}n=192*(n>>>8&255)+(255&n),t.put(n,13),e+=2}if(e<r.length)throw"illegal char at "+(e+1)}};return i},D=function(){var t=[],r={writeByte:function(r){t.push(255&r)},writeShort:function(t){r.writeByte(t),r.writeByte(t>>>8)},writeBytes:function(t,e,n){e=e||0,n=n||t.length;for(var o=0;o<n;o+=1)r.writeByte(t[o+e])},writeString:function(t){for(var e=0;e<t.length;e+=1)r.writeByte(t.charCodeAt(e))},toByteArray:function(){return t},toString:function(){var r="";r+="[";for(var e=0;e<t.length;e+=1)e>0&&(r+=","),r+=t[e];return r+="]"}};return r},S=function(t){var r=t,e=0,n=0,o=0,i={read:function(){for(;o<8;){if(e>=r.length){if(0==o)return-1;throw"unexpected end of file./"+o}var t=r.charAt(e);if(e+=1,"="==t)return o=0,-1;t.match(/^\s$/)||(n=n<<6|a(t.charCodeAt(0)),o+=6)}var i=n>>>o-8&255;return o-=8,i}},a=function(t){if(65<=t&&t<=90)return t-65;if(97<=t&&t<=122)return t-97+26;if(48<=t&&t<=57)return t-48+52;if(43==t)return 62;if(47==t)return 63;throw"c:"+t};return i},I=function(t,r,e){for(var n=function(t,r){var e=t,n=r,o=new Array(t*r),i={setPixel:function(t,r,n){o[r*e+t]=n},write:function(t){t.writeString("GIF87a"),t.writeShort(e),t.writeShort(n),t.writeByte(128),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(255),t.writeByte(255),t.writeByte(255),t.writeString(","),t.writeShort(0),t.writeShort(0),t.writeShort(e),t.writeShort(n),t.writeByte(0);var r=a(2);t.writeByte(2);for(var o=0;r.length-o>255;)t.writeByte(255),t.writeBytes(r,o,255),o+=255;t.writeByte(r.length-o),t.writeBytes(r,o,r.length-o),t.writeByte(0),t.writeString(";")}},a=function(t){for(var r=1<<t,e=1+(1<<t),n=t+1,i=u(),a=0;a<r;a+=1)i.add(String.fromCharCode(a));i.add(String.fromCharCode(r)),i.add(String.fromCharCode(e));var f,c,g,l=D(),h=(f=l,c=0,g=0,{write:function(t,r){if(t>>>r!=0)throw"length over";for(;c+r>=8;)f.writeByte(255&(t<<c|g)),r-=8-c,t>>>=8-c,g=0,c=0;g|=t<<c,c+=r},flush:function(){c>0&&f.writeByte(g)}});h.write(r,n);var s=0,v=String.fromCharCode(o[s]);for(s+=1;s<o.length;){var d=String.fromCharCode(o[s]);s+=1,i.contains(v+d)?v+=d:(h.write(i.indexOf(v),n),i.size()<4095&&(i.size()==1<<n&&(n+=1),i.add(v+d)),v=d)}return h.write(i.indexOf(v),n),h.write(e,n),h.flush(),l.toByteArray()},u=function(){var t={},r=0,e={add:function(n){if(e.contains(n))throw"dup key:"+n;t[n]=r,r+=1},size:function(){return r},indexOf:function(r){return t[r]},contains:function(r){return void 0!==t[r]}};return e};return i}(t,r),o=0;o<r;o+=1)for(var i=0;i<t;i+=1)n.setPixel(i,o,e(i,o));var a=D();n.write(a);for(var u=function(){var t=0,r=0,e=0,n="",o={},i=function(t){n+=String.fromCharCode(a(63&t))},a=function(t){if(t<0);else{if(t<26)return 65+t;if(t<52)return t-26+97;if(t<62)return t-52+48;if(62==t)return 43;if(63==t)return 47}throw"n:"+t};return o.writeByte=function(n){for(t=t<<8|255&n,r+=8,e+=1;r>=6;)i(t>>>r-6),r-=6},o.flush=function(){if(r>0&&(i(t<<6-r),t=0,r=0),e%3!=0)for(var o=3-e%3,a=0;a<o;a+=1)n+="="},o.toString=function(){return n},o}(),f=a.toByteArray(),c=0;c<f.length;c+=1)u.writeByte(f[c]);return u.flush(),"data:image/gif;base64,"+u};return t}();qrcode.stringToBytesFuncs["UTF-8"]=function(t){return function(t){for(var r=[],e=0;e<t.length;e++){var n=t.charCodeAt(e);n<128?r.push(n):n<2048?r.push(192|n>>6,128|63&n):n<55296||n>=57344?r.push(224|n>>12,128|n>>6&63,128|63&n):(e++,n=65536+((1023&n)<<10|1023&t.charCodeAt(e)),r.push(240|n>>18,128|n>>12&63,128|n>>6&63,128|63&n))}return r}(t)},function(t){"function"==typeof define&&define.amd?define([],t):"object"==typeof exports&&(module.exports=t())}(function(){return qrcode});
 </script>
 </body>
 </html>
