@@ -13,6 +13,11 @@ Catálogo unificado de pelis y series de Netflix, Disney+, Max, Apple TV+, Prime
 - Buscador: muestra primero lo que está en tus plataformas.
 - Cada título dice dónde está (suscripción, alquiler, compra) y tiene botón "Ver en Netflix/Disney+/…" que abre la app oficial.
 - Mi lista: Quiero ver / Viendo (temporada y episodio) / Visto. Se guarda en este navegador.
+- Avisos 🔔: capítulos nuevos y próximos estrenos de las series de tu lista, y cuando algo que querés ver llega a tus plataformas. "✓ Vi este capítulo" avanza al siguiente.
+- "Solo lo que pago": oculta lo que no está incluido en las plataformas que marcaste.
+- Perfiles por persona (🙂 arriba): cada uno con su lista, avisos y recomendaciones "Porque viste X".
+- Sincronizar celular y tele: Ajustes → Crear código en un dispositivo y escribirlo (o escanear el QR de la tele) en el otro. Usa jsonblob.com (gratis, sin cuenta).
+- Búsqueda por voz con 🎤 en el celu o la compu; con el celu vinculado, "📺 Mostrar en la tele" manda la búsqueda a la tele.
 
 ## Límite importante
 No inicia sesión con tus cuentas ni reproduce el video adentro: las plataformas no lo permiten (no tienen API pública y usan DRM).
